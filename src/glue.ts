@@ -178,24 +178,39 @@ export class Glue<
     // biome-ignore lint/suspicious/noExplicitAny: <explanation>
     let lastUsedDeps: any[];
     let injected: ReturnType<Factory>;
-    return new Proxy({} as ReturnType<Factory>, {
-      get: (_obj, prop: string) => {
-        try {
-          const dependencies = dependencyNames.map((dep) => {
-            return typeof dep === "string" ? this.getService(dep) : dep;
-          });
-          if (!injected || depsAreNotEqual(lastUsedDeps, dependencies)) {
-            lastUsedDeps = dependencies;
-            injected = factory(...dependencies);
-          }
-          return injected[prop];
-        } catch (err: unknown) {
-          this.options.logger.error(
-            { prop, dependencyNames, factory },
-            "Glue error (build)",
-          );
-          throw err;
+    const resolve = (prop?: PropertyKey): ReturnType<Factory> => {
+      try {
+        const dependencies = dependencyNames.map((dep) => {
+          return typeof dep === "string" ? this.getService(dep) : dep;
+        });
+        if (!injected || depsAreNotEqual(lastUsedDeps, dependencies)) {
+          lastUsedDeps = dependencies;
+          injected = factory(...dependencies);
         }
+        return injected;
+      } catch (err: unknown) {
+        this.options.logger.error(
+          { prop, dependencyNames, factory },
+          "Glue error (build)",
+        );
+        throw err;
+      }
+    };
+    // Spread, `Object.keys` and `Object.entries` read `ownKeys` / `getOwnPropertyDescriptor`, not
+    // `get`: with `get` alone they saw the empty target, so `{ ...service }` silently dropped every
+    // method. No `has` trap on purpose: `in` checks run at registration time (`onBeforeRegister`),
+    // and resolving there would build the service before its dependencies are registered.
+    return new Proxy({} as ReturnType<Factory>, {
+      get: (_target, prop) => resolve(prop)[prop],
+      ownKeys: () => Reflect.ownKeys(resolve()),
+      getOwnPropertyDescriptor: (_target, prop) => {
+        const descriptor = Reflect.getOwnPropertyDescriptor(
+          resolve(prop),
+          prop,
+        );
+        // The target is an empty extensible object: a proxy may only report a property it does
+        // not hold as configurable.
+        return descriptor && { ...descriptor, configurable: true };
       },
     });
   };

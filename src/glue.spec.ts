@@ -135,6 +135,53 @@ describe("Glue", () => {
 
     expect(builded.fun()).toBe("top");
   });
+
+  it("should keep every method when a built service is spread", () => {
+    const serviceLocator = Glue.buildFrom({
+      blabla: is<() => string>,
+    });
+    serviceLocator.registerService("blabla", () => "top");
+    const builded = serviceLocator.build(
+      (fun: () => string) => ({ first: fun, second: () => "second" }),
+      ["blabla"],
+    );
+
+    const spread = { ...builded, second: () => "overridden" };
+
+    expect(spread.first()).toBe("top");
+    expect(spread.second()).toBe("overridden");
+    expect(Object.keys(builded)).toEqual(["first", "second"]);
+  });
+
+  it("should spread the rebuilt object when deps have changed", () => {
+    const serviceLocator = Glue.buildFrom({
+      blabla: is<() => string>,
+    });
+    serviceLocator.registerService("blabla", () => "pas top");
+    const builded = serviceLocator.build(
+      (fun: () => string) => ({ fun }),
+      ["blabla"],
+    );
+    builded.fun();
+    serviceLocator.registerService("blabla", () => "top");
+
+    expect({ ...builded }.fun()).toBe("top");
+  });
+
+  it("should not build a service when it is registered", () => {
+    const serviceLocator = Glue.buildFrom({
+      missing: is<() => string>,
+      built: is<{ fun: () => string }>,
+    });
+    const factory = vi.fn((fun: () => string) => ({ fun }));
+
+    serviceLocator.registerService(
+      "built",
+      serviceLocator.build(factory, ["missing"]),
+    );
+
+    expect(factory).not.toHaveBeenCalled();
+  });
 });
 
 describe("Type safety", () => {
